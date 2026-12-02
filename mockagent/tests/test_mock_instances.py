@@ -23,7 +23,6 @@
 
 import os
 import socketserver
-import stat
 import subprocess
 import threading
 import time
@@ -209,6 +208,9 @@ def test_pid_alive_tasklist_failure_returns_false(monkeypatch):
     def _boom(*a, **k):
         raise OSError("boom")
 
+    # tasklist only runs on the Windows branch; pin the platform so the case
+    # exercises that branch wherever the suite runs.
+    monkeypatch.setattr(os, "name", "nt")
     monkeypatch.setattr(mi.subprocess, "run", _boom)
     assert mi._pid_alive(os.getpid()) is False
 
@@ -854,23 +856,27 @@ def test_terminate_orphan_pidfile_killed_and_removed(monkeypatch, tmp_path):
 def test_terminate_pidfile_unlink_oserror_swallowed(monkeypatch, tmp_path):
     """TC-MOCK-048 | pid 文件不可删时 except OSError 被吞掉
 
-    输入: workDir=tmp 写只读 instance.pid；_pid_alive False（跳过 taskkill）
+    输入: workDir=tmp 写 instance.pid；_pid_alive False（跳过 taskkill）；unlink 抛 PermissionError
     预期输出: status=stopped, note 含 "实例本就未在运行"（未真正停止）
     断言点: unlink 异常被吞 + 走 note 分支
     防回归: 若 except 被删，PermissionError 冒泡
     """
     monkeypatch.setattr(mi, "_health_probe", lambda port, timeout=1.0: False)
     monkeypatch.setattr(mi, "_pid_alive", lambda pid: False)
+
+    # A read-only file can still be unlinked on POSIX, so chmod cannot stand in
+    # for the failure; raise the error the Windows permission model would.
+    def _refuse(self, *a, **k):
+        raise PermissionError("pid file is locked")
+
+    monkeypatch.setattr(Path, "unlink", _refuse)
     inst = dict(_real_instance("fault-diagnosis-stub"), workDir=str(tmp_path))
     pid_file = tmp_path / "instance.pid"
     pid_file.write_text("12345", encoding="utf-8")
-    os.chmod(str(pid_file), stat.S_IREAD)
-    try:
-        result = mi.terminate_instance(inst)
-        assert result["status"] == "stopped"
-        assert result.get("note") == "实例本就未在运行"
-    finally:
-        os.chmod(str(pid_file), stat.S_IWRITE)
+    result = mi.terminate_instance(inst)
+    assert result["status"] == "stopped"
+    assert result.get("note") == "实例本就未在运行"
+    assert pid_file.exists()
 
 
 def test_terminate_garbage_pidfile_defaults_zero_pid(monkeypatch, tmp_path):
