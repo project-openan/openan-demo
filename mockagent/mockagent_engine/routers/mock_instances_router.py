@@ -277,7 +277,11 @@ def terminate_instance(instance: dict) -> dict:
                 if os.name == "nt":
                     subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=15)
                 else:
-                    os.kill(pid, 9)
+                    try:
+                        os.kill(pid, 9)
+                    except OSError:
+                        # the process exited between the liveness check and the kill
+                        pass
                 stopped = True
         try:
             pid_file.unlink()
