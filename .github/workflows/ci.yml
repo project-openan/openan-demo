@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: pytest (${{ matrix.pkg }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        pkg: [mockagent, openan-playground/server]
+    defaults:
+      run:
+        working-directory: ${{ matrix.pkg }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ${{ matrix.pkg }}/requirements.txt
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . pytest pytest-asyncio
+      - name: Test
+        run: python -m pytest -q
+
+  node:
+    name: vitest (${{ matrix.pkg }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        pkg:
+          - energy-saving-demo/server
+          - energy-saving-demo/web
+          - energy-saving-demo/strategy-web
+          - observation-demo
+          - scenario-showcase-framework
+          - openan-playground/frontend
+          - mockagent/frontend
+          - ontology-showcase
+    defaults:
+      run:
+        working-directory: ${{ matrix.pkg }}
+    env:
+      # observation-demo lists electron as a dev dependency; the tests need no binary
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ${{ matrix.pkg }}/package-lock.json
+      # Packages gain their test script one PR at a time; a package without one
+      # passes with a notice instead of failing the whole run.
+      - name: Detect a test script
+        id: guard
+        run: |
+          node -e "const s = (require('./package.json').scripts || {}).test; console.log('has=' + (s ? 'true' : 'false'))" >> "$GITHUB_OUTPUT"
+      - name: Install
+        if: steps.guard.outputs.has == 'true'
+        run: npm ci
+      - name: Test
+        if: steps.guard.outputs.has == 'true'
+        run: npm test
+      - name: Notice
+        if: steps.guard.outputs.has != 'true'
+        run: echo "::notice title=No test script::${{ matrix.pkg }} declares no test script yet; nothing to run."
