@@ -500,6 +500,32 @@ def test_standalone_main_builds_and_pid_lifecycle(iso_env, agents_root, tmp_path
     assert not pid_after.exists()
 
 
+def test_standalone_workflow_receives_declared_peers(iso_env, agents_root, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["standalone_agent", "--agent", "alpha-stub", "--port", "9311"])
+    load_agent = sa.load_agent
+
+    def workflow_host(directory):
+        return {**load_agent(directory), "workflow": {"enabled": True}}
+
+    monkeypatch.setattr(sa, "load_agent", workflow_host)
+    real_builder = sa.build_runner_app
+    definition = {}
+
+    def capture_builder(instance, define, settings, **kwargs):
+        definition.update(define)
+        return real_builder(instance, define, settings, **kwargs)
+
+    monkeypatch.setattr(sa, "build_runner_app", capture_builder)
+    monkeypatch.setattr(sa.uvicorn, "run", lambda *args, **kwargs: None)
+
+    sa.main()
+
+    instances = {instance["id"]: instance for instance in definition["instances"]}
+    assert set(instances) == {"alpha-stub", "beta-stub"}
+    assert instances["alpha-stub"]["port"] == 9311
+
+
 # --------------------------------------------------------------------------- #
 # gateway
 # --------------------------------------------------------------------------- #

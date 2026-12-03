@@ -42,6 +42,7 @@ from workflow_engine import (
 )
 
 from . import dataset_retrieval
+from .agent.agent_card import build_agent_card_payload
 
 logger = logging.getLogger(__name__)
 
@@ -165,17 +166,11 @@ def agent_cards_for(workflow_dict: dict, define: dict) -> list[dict]:
             # 网关模式：实例声明 publicUrl（含 /agents/<id> 前缀）时优先使用，
             # 保证工作流派发与 AgentCard 的对外地址一致。
             url = inst.get("publicUrl") or f"http://127.0.0.1:{int(inst.get('port', 9300))}/"
-            cards.append({
-                "name": name,
-                "description": inst.get("description", ""),
-                "version": "1.0.0",
-                "capabilities": {"streaming": False},
-                "supportedInterfaces": [{
-                    "url": url,
-                    "protocolBinding": "HTTP+JSON",
-                    "protocolVersion": "1.1",
-                }],
-            })
+            card = build_agent_card_payload(
+                url, name=name, description=inst.get("description"), skills=inst.get("skills"),
+            )
+            card["capabilities"]["streaming"] = False
+            cards.append(card)
     missing = needed - {c["name"] for c in cards}
     if missing:
         logger.warning("workflow agents without instance cards: %s", sorted(missing))

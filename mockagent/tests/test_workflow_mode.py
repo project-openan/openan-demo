@@ -58,7 +58,8 @@ def test_agent_cards_for_urls_and_schema():
     assert by_name["RAN Agent"]["supportedInterfaces"][0]["url"].endswith(":9115/")
     assert by_name["Live Streaming Agent"]["supportedInterfaces"][0]["url"].endswith(":9110/")
     for card in cards:
-        assert card["capabilities"] == {"streaming": False}
+        assert card["capabilities"]["streaming"] is False
+        assert {extension["uri"] for extension in card["capabilities"]["extensions"]} == set(wm.EXT_URIS.values())
         assert card["supportedInterfaces"][0]["protocolBinding"] == "HTTP+JSON"
 
 

@@ -47,7 +47,7 @@ from sqlalchemy.orm import Session
 from .agent.a2a_app import build_a2a_app
 from .agent.executor import MockAgentExecutor
 from .agent.flow_env import FALLBACK_ENV, FlowEnvironment
-from .agent_registry import load_agent, load_agent_instance, load_defaults, resolve_agent_dir
+from .agent_registry import load_agent, load_agent_instance, load_defaults, load_define, resolve_agent_dir
 from .config import load_settings
 from .db import init_db, make_engine
 from .llm_client import from_define
@@ -266,6 +266,10 @@ def main() -> None:
     host = args.host or instance.get("host") or define.get("defaults", {}).get("host", "0.0.0.0")
     port = args.port or int(instance.get("port", 9300))
     instance = {**instance, "host": host, "port": port}
+    if (instance.get("workflow") or {}).get("enabled"):
+        define = load_define()
+        peers = [peer for peer in define["instances"] if peer["id"] != instance["id"]]
+        define["instances"] = [instance, *peers]
 
     app = build_runner_app(instance, define, settings, agent=agent)
     work_dir = Path(instance["workDir"])
