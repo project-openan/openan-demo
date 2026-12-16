@@ -1431,6 +1431,25 @@ def test_variants_patch_updates_fields(client, auth_headers):
     assert resp.json()["variantJson"] == {"k": 99}
 
 
+def test_variants_mutations_require_admin(client, auth_headers, user_headers):
+    """TC-MOCK-077a | 普通用户不能导入或修改变体"""
+    imp = client.post(
+        "/api/v1/variants/import",
+        json={"templateUri": "Task-T/p/v1", "variants": [{"k": 1}]},
+        headers=auth_headers,
+    ).json()
+    vid = imp["ids"][0]
+    assert client.get("/api/v1/variants", headers=user_headers).status_code == 200
+    resp = client.post(
+        "/api/v1/variants/import",
+        json={"templateUri": "Task-T/p/v1", "variants": [{"k": 2}]},
+        headers=user_headers,
+    )
+    assert resp.status_code == 403
+    resp = client.patch(f"/api/v1/variants/{vid}", json={"enabled": False}, headers=user_headers)
+    assert resp.status_code == 403
+
+
 # =========================================================================== #
 # seeds_router
 # =========================================================================== #

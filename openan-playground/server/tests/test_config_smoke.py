@@ -21,6 +21,8 @@ from a2a_t.core.standard_templates import (
     SUBSCRIBE_INCIDENT_URI,
 )
 
+import pytest
+
 from openan_debug.config import Settings, load_settings
 
 
@@ -36,6 +38,28 @@ def test_settings_defaults():
     settings = Settings()
     assert settings.port == 9000
     assert settings.stub_fallback is True
+    assert settings.jwt_secret != "dev-secret-change-me"
+    assert len(settings.jwt_secret) >= 32
+    assert Settings().jwt_secret != settings.jwt_secret
+
+
+@pytest.mark.parametrize("secret", ["", "dev-secret-change-me", "change-me-to-random-jwt-secret", "short"])
+def test_settings_rejects_default_or_short_jwt_secret(secret):
+    with pytest.raises(ValueError):
+        Settings(jwt_secret=secret)
+
+
+def test_load_settings_generates_or_uses_explicit_jwt_secret(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPENAN_DEBUG_JWT_SECRET", raising=False)
+    first = load_settings(tmp_path / "missing.env")
+    second = load_settings(tmp_path / "missing.env")
+    assert len(first.jwt_secret) >= 32
+    assert first.jwt_secret != "dev-secret-change-me"
+    assert first.jwt_secret != second.jwt_secret
+    explicit = "explicit-0123456789abcdef0123456789"
+    env = tmp_path / "explicit.env"
+    env.write_text(f"OPENAN_DEBUG_JWT_SECRET={explicit}\n", encoding="utf-8")
+    assert load_settings(env).jwt_secret == explicit
 
 
 def test_load_settings_does_not_pollute_os_environ(tmp_path):

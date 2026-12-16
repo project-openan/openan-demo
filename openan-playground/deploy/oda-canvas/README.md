@@ -57,7 +57,14 @@ cd deploy/oda-canvas
 helm install mockagent deploy/oda-canvas/chart/openan-mockagent \
   -n components --create-namespace \
   --set image.repository=<registry>/openan-mockagent \
-  --set image.tag=1.0.0 \
+  --set image.tag=1.0.0
+```
+
+`env.jwtSecret` 留空时，Chart 会在首次安装时随机生成 48 位密钥并写入 Secret，后续
+`helm upgrade` 复用该密钥。需要自行指定时，显式值必须至少 32 字节：
+
+```bash
+helm upgrade mockagent deploy/oda-canvas/chart/openan-mockagent -n components \
   --set env.jwtSecret=$(openssl rand -hex 32)
 ```
 
@@ -109,7 +116,7 @@ curl http://127.0.0.1:9008/.well-known/agent-card.json
 
 | 配置 | 位置 | 说明 |
 |---|---|---|
-| `env.jwtSecret` | values / Secret | **必改**：控制台 JWT 签名密钥 |
+| `env.jwtSecret` | values / Secret | 控制台 JWT 签名密钥；留空时首次安装随机生成、升级复用，显式值至少 32 字节 |
 | `env.datasetSearch` | values | `off` 关闭数据集检索（纯变体池打桩） |
 | `env.stubFallback` | values | `off` 关闭变体池兜底 |
 | `persistence.enabled/size` | values | SQLite + 实例工作目录持久化（默认 2Gi） |

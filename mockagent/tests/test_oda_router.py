@@ -169,6 +169,50 @@ def test_put_config_empty_token_preserves_old(client, auth_headers, oda_config_p
     assert oda_router._load_config().token == "real-token"
 
 
+def test_put_config_requires_new_token_when_api_server_changes(client, auth_headers, oda_config_path):
+    """TC-ODA-005a | 更换 apiServer 时不得沿用旧集群 token"""
+    full = {"apiServer": "https://a.local", "token": "real-token", "image": "img:1", "jwtSecret": "x" * 40}
+    assert client.put("/api/v1/console/oda/config", json=full, headers=auth_headers).status_code == 200
+    resp = client.put(
+        "/api/v1/console/oda/config",
+        json={**full, "apiServer": "https://b.local", "token": "***"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 400
+    assert oda_router._load_config().apiServer == "https://a.local"
+    assert oda_router._load_config().token == "real-token"
+
+
+def test_put_config_validates_api_server_and_jwt_secret(client, auth_headers, oda_config_path):
+    """TC-ODA-005c | 空 apiServer 可保存，非法 URL 或弱 jwtSecret 被拒绝"""
+    good = {"apiServer": "", "token": "", "jwtSecret": "x" * 40}
+    assert client.put("/api/v1/console/oda/config", json=good, headers=auth_headers).status_code == 200
+    for bad in (
+        {"apiServer": "ftp://k8s.local", "jwtSecret": "x" * 40},
+        {"apiServer": "https://k8s.local", "jwtSecret": "short"},
+    ):
+        resp = client.put("/api/v1/console/oda/config", json=bad, headers=auth_headers)
+        assert resp.status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "payload"),
+    [
+        ("GET", "/api/v1/console/oda/config", None),
+        ("PUT", "/api/v1/console/oda/config", {"apiServer": "https://a.local"}),
+        ("GET", "/api/v1/console/oda/agents", None),
+        ("POST", "/api/v1/console/oda/test-connection", None),
+        ("POST", "/api/v1/console/oda/deploy", None),
+        ("GET", "/api/v1/console/oda/status", None),
+        ("POST", "/api/v1/console/oda/undeploy", None),
+    ],
+)
+def test_oda_endpoints_require_admin(client, user_headers, oda_config_path, method, path, payload):
+    """TC-ODA-005b | 普通用户不能读取或操作 ODA Canvas 配置与集群"""
+    resp = client.request(method, path, headers=user_headers, json=payload)
+    assert resp.status_code == 403
+
+
 def test_put_config_requires_auth(client):
     """TC-ODA-006 | 未认证访问 put_config 返回 401
 

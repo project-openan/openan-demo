@@ -23,7 +23,7 @@ import pytest
 from fastapi import HTTPException
 
 from openan_debug.routers import oda_router
-from tests.conftest import auth_header
+from tests.conftest import TEST_JWT_SECRET, auth_header
 
 _REAL_CLIENT = httpx.Client
 
@@ -36,7 +36,7 @@ def oda_config_path(tmp_path, monkeypatch):
 
 
 def _write_config(path, **overrides):
-    defaults = {"apiServer": "http://k8s.test", "token": "tok", "image": "img:1"}
+    defaults = {"apiServer": "http://k8s.test", "token": "tok", "image": "img:1", "jwtSecret": TEST_JWT_SECRET}
     defaults.update(overrides)
     cfg = oda_router.OdaConfig(**defaults)
     path.write_text(json.dumps(cfg.model_dump(), ensure_ascii=False), encoding="utf-8")
@@ -87,7 +87,7 @@ def test_put_then_get_config_roundtrip_redacts_secrets(client, admin_token, oda_
     put = client.put(
         "/api/v1/console/oda/config",
         json={"apiServer": "http://k8s.test", "token": "tok", "image": "img:1",
-              "jwtSecret": "js", "adminPassword": "ap"},
+              "jwtSecret": TEST_JWT_SECRET, "adminPassword": "ap"},
         headers=auth_header(admin_token),
     )
     assert put.status_code == 200, put.text
@@ -105,24 +105,76 @@ def test_put_then_get_config_roundtrip_redacts_secrets(client, admin_token, oda_
 def test_put_config_preserves_secrets_on_placeholder(client, admin_token, oda_config_path):
     """TC-DODA-003 | PUT 配置时 token/jwtSecret/adminPassword 为占位 "***" 则保留旧值
 
-    输入: 先 PUT(token=tok1,jwtSecret=js1,adminPassword=ap1,apiServer=http://a)；再 PUT(token=***,jwtSecret=***,adminPassword=***,apiServer=http://b)
-    预期输出: 落盘文件 token=tok1、jwtSecret=js1、adminPassword=ap1、apiServer=http://b；GET hasToken=True 且 secret 脱敏
-    断言点: 落盘旧密钥保留 + apiServer 更新 + GET 脱敏
+    输入: 先 PUT(token=tok1,jwtSecret=合法密钥,adminPassword=ap1,apiServer=http://a)；再 PUT(token=***,jwtSecret=***,adminPassword=***,apiServer=http://a)
+    预期输出: 落盘文件 token=tok1、jwtSecret 与 adminPassword 旧值保留、apiServer=http://a；GET hasToken=True 且 secret 脱敏
+    断言点: 落盘旧密钥保留 + GET 脱敏
     防回归: 若占位保留分支被删除，旧 token/secret 会被覆盖为 "***"
     """
     h = auth_header(admin_token)
     client.put("/api/v1/console/oda/config",
-               json={"apiServer": "http://a", "token": "tok1", "jwtSecret": "js1", "adminPassword": "ap1"}, headers=h)
+               json={"apiServer": "http://a", "token": "tok1", "jwtSecret": TEST_JWT_SECRET, "adminPassword": "ap1"}, headers=h)
     client.put("/api/v1/console/oda/config",
-               json={"apiServer": "http://b", "token": "***", "jwtSecret": "***", "adminPassword": "***"}, headers=h)
+               json={"apiServer": "http://a", "token": "***", "jwtSecret": "***", "adminPassword": "***"}, headers=h)
     saved = json.loads(oda_config_path.read_text(encoding="utf-8"))
     assert saved["token"] == "tok1"
-    assert saved["jwtSecret"] == "js1"
+    assert saved["jwtSecret"] == TEST_JWT_SECRET
     assert saved["adminPassword"] == "ap1"
-    assert saved["apiServer"] == "http://b"
+    assert saved["apiServer"] == "http://a"
     resp = client.get("/api/v1/console/oda/config", headers=h)
     assert resp.json()["hasToken"] is True
     assert resp.json()["config"]["jwtSecret"] == "***"
+
+
+def test_put_config_requires_new_token_when_api_server_changes(client, admin_token, oda_config_path):
+    """TC-DODA-003a | 更换 apiServer 时不得沿用旧集群 token
+
+    输入: 先 PUT(apiServer=http://a, token=tok1)；再 PUT(apiServer=http://b, token=***)
+    预期输出: 400；旧配置不变。随后显式提交新 token 才允许修改 apiServer
+    断言点: 400 + 未落盘 + 带新 token 成功
+    防回归: 若旧 token 被带到新 apiServer，集群凭据可能被发送到任意地址
+    """
+    h = auth_header(admin_token)
+    client.put("/api/v1/console/oda/config",
+               json={"apiServer": "http://a", "token": "tok1", "jwtSecret": TEST_JWT_SECRET}, headers=h)
+    resp = client.put("/api/v1/console/oda/config",
+                      json={"apiServer": "http://b", "token": "***", "jwtSecret": "***"}, headers=h)
+    assert resp.status_code == 400
+    assert "new token" in resp.json()["detail"]
+    saved = json.loads(oda_config_path.read_text(encoding="utf-8"))
+    assert saved["apiServer"] == "http://a"
+    assert saved["token"] == "tok1"
+    resp = client.put("/api/v1/console/oda/config",
+                      json={"apiServer": "http://b", "token": "tok2", "jwtSecret": "***"}, headers=h)
+    assert resp.status_code == 200
+    saved = json.loads(oda_config_path.read_text(encoding="utf-8"))
+    assert saved["apiServer"] == "http://b"
+    assert saved["token"] == "tok2"
+
+
+def test_put_config_rejects_weak_jwt_secret(client, admin_token, oda_config_path):
+    """TC-DODA-003b | 拒绝默认占位或不足 32 字节的 jwtSecret
+
+    输入: PUT jwtSecret="dev-secret-change-me"、jwtSecret="short"
+    预期输出: 两次均 400 且不落盘
+    断言点: 状态码 + 文件不存在
+    防回归: 若默认密钥重新被接受，攻击者可用公开密钥伪造管理员 JWT
+    """
+    h = auth_header(admin_token)
+    for secret in ("dev-secret-change-me", "short"):
+        resp = client.put("/api/v1/console/oda/config",
+                          json={"apiServer": "http://a", "jwtSecret": secret}, headers=h)
+        assert resp.status_code == 400
+    assert not oda_config_path.exists()
+
+
+@pytest.mark.parametrize("api_server", ["ftp://k8s.test", "not-a-url"])
+def test_put_config_rejects_invalid_api_server(client, admin_token, oda_config_path, api_server):
+    """TC-DODA-003c | apiServer 只接受带主机名的 http(s) URL"""
+    resp = client.put("/api/v1/console/oda/config",
+                      json={"apiServer": api_server, "jwtSecret": TEST_JWT_SECRET},
+                      headers=auth_header(admin_token))
+    assert resp.status_code == 400
+    assert not oda_config_path.exists()
 
 
 def test_get_config_requires_auth(client):
@@ -134,6 +186,24 @@ def test_get_config_requires_auth(client):
     防回归: 若鉴权依赖被移除，本用例失败
     """
     assert client.get("/api/v1/console/oda/config").status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "payload"),
+    [
+        ("GET", "/api/v1/console/oda/config", None),
+        ("PUT", "/api/v1/console/oda/config", {"apiServer": "http://a"}),
+        ("GET", "/api/v1/console/oda/agents", None),
+        ("POST", "/api/v1/console/oda/test-connection", None),
+        ("POST", "/api/v1/console/oda/deploy", None),
+        ("GET", "/api/v1/console/oda/status", None),
+        ("POST", "/api/v1/console/oda/undeploy", None),
+    ],
+)
+def test_oda_endpoints_require_admin(client, user_token, oda_config_path, method, path, payload):
+    """TC-DODA-004a | 普通用户不能读取或操作 ODA Canvas 配置与集群"""
+    resp = client.request(method, path, headers=auth_header(user_token), json=payload)
+    assert resp.status_code == 403
 
 
 # ---------- private helpers: config ----------
@@ -262,18 +332,18 @@ def test_labels_contains_release_and_component_name():
     assert labels["app.kubernetes.io/name"] == "openan-mockagent"
 
 
-def test_manifests_default_generates_five_objects_with_dev_secret():
-    """TC-DODA-012 | _manifests 默认配置生成 5 类对象，secret 用 dev 兜底，env 无 admin/autostart
+def test_manifests_generates_five_objects_with_configured_secret():
+    """TC-DODA-012 | _manifests 使用显式密钥生成 5 类对象，env 无 admin/autostart
 
-    输入: 默认 OdaConfig（无 adminPassword/autoStart/publicUrl，selectedAgents 空）
-    预期输出: 5 对象(Secret/PVC/Deployment/Service/Component)；Secret jwt-secret==dev-secret-change-me 且无 admin-password；env 无 ADMIN_PASSWORD/AUTOSTART；container_ports 7；exposedAPIs 7
-    断言点: kinds 顺序 + secret 兜底 + env 缺省分支 + 端口/exposed 数量
-    防回归: 若默认兜底或缺省分支被改坏，本用例失败
+    输入: OdaConfig(jwtSecret=合法密钥)（无 adminPassword/autoStart/publicUrl，selectedAgents 空）
+    预期输出: 5 对象(Secret/PVC/Deployment/Service/Component)；Secret jwt-secret==显式密钥 且无 admin-password；env 无 ADMIN_PASSWORD/AUTOSTART；container_ports 7；exposedAPIs 7
+    断言点: kinds 顺序 + secret 透传 + env 缺省分支 + 端口/exposed 数量
+    防回归: 若清单生成回退到硬编码密钥或默认分支被改坏，本用例失败
     """
-    objs = oda_router._manifests(oda_router.OdaConfig())
+    objs = oda_router._manifests(oda_router.OdaConfig(jwtSecret=TEST_JWT_SECRET))
     assert [o["kind"] for o in objs] == ["Secret", "PersistentVolumeClaim", "Deployment", "Service", "Component"]
     secret = objs[0]
-    assert secret["stringData"] == {"jwt-secret": "dev-secret-change-me"}
+    assert secret["stringData"] == {"jwt-secret": TEST_JWT_SECRET}
     deploy = next(o for o in objs if o["kind"] == "Deployment")
     env = _env_map(deploy)
     assert "OPENAN_DEBUG_ADMIN_PASSWORD" not in env
@@ -291,22 +361,43 @@ def test_manifests_default_generates_five_objects_with_dev_secret():
     assert exposed[0]["specification"] == ["http://openan-mockagent-core:9000/openapi.json"]
 
 
+@pytest.mark.parametrize("jwt_secret", ["", "dev-secret-change-me", "short"])
+def test_manifests_rejects_missing_or_weak_jwt_secret(jwt_secret):
+    """TC-DODA-012a | jwtSecret 为空或过弱时拒绝生成清单"""
+    with pytest.raises(HTTPException) as exc:
+        oda_router._manifests(oda_router.OdaConfig(jwtSecret=jwt_secret))
+    assert exc.value.status_code == 400
+
+
+def test_manifests_deployment_is_non_root_without_service_account_token():
+    """TC-DODA-012b | 清单中的 Pod 以非 root 运行且不挂载 ServiceAccount token"""
+    objs = oda_router._manifests(oda_router.OdaConfig(jwtSecret=TEST_JWT_SECRET))
+    deploy = next(o for o in objs if o["kind"] == "Deployment")
+    pod_spec = deploy["spec"]["template"]["spec"]
+    assert pod_spec["automountServiceAccountToken"] is False
+    assert pod_spec["securityContext"]["runAsNonRoot"] is True
+    assert pod_spec["securityContext"]["runAsUser"] == 10001
+    container = pod_spec["containers"][0]
+    assert container["securityContext"]["allowPrivilegeEscalation"] is False
+    assert container["securityContext"]["capabilities"]["drop"] == ["ALL"]
+
+
 def test_manifests_feature_branches_admin_autostart_publicurl_selected():
     """TC-DODA-013 | _manifests adminPassword/autoStart/publicUrl/selectedAgents/release 各分支生效
 
-    输入: OdaConfig(adminPassword=ap,autoStart=True,publicUrl=...,selectedAgents=[recovery-stub],release=rel-1,image=img:1,componentId=CID,apiVersion=v1beta2,storageSize=5Gi,jwtSecret=js,datasetSearch=False,stubFallback=False)
+    输入: OdaConfig(adminPassword=ap,autoStart=True,publicUrl=...,selectedAgents=[recovery-stub],release=rel-1,image=img:1,componentId=CID,apiVersion=v1beta2,storageSize=5Gi,jwtSecret=合法密钥,datasetSearch=False,stubFallback=False)
     预期输出: Secret 含 admin-password；env 含 ADMIN_PASSWORD 与 AUTOSTART=recovery-stub；container_ports 2；exposed 2 且用 publicUrl；Component apiVersion v1beta2/id CID；PVC 5Gi；image img:1；开关 off
     断言点: secret + env + 端口 + exposed URL + apiVersion/id + storage + image + 开关
     防回归: 若任一分支被改坏，本用例失败
     """
     cfg = oda_router.OdaConfig(
-        apiServer="http://k", image="img:1", jwtSecret="js", adminPassword="ap", autoStart=True,
+        apiServer="http://k", image="img:1", jwtSecret=TEST_JWT_SECRET, adminPassword="ap", autoStart=True,
         publicUrl="https://pub.example.com/base", selectedAgents=["recovery-stub"], release="rel-1",
         componentId="CID", apiVersion="v1beta2", storageSize="5Gi", datasetSearch=False, stubFallback=False,
     )
     objs = oda_router._manifests(cfg)
     secret = objs[0]
-    assert secret["stringData"] == {"jwt-secret": "js", "admin-password": "ap"}
+    assert secret["stringData"] == {"jwt-secret": TEST_JWT_SECRET, "admin-password": "ap"}
     deploy = next(o for o in objs if o["kind"] == "Deployment")
     env = _env_map(deploy)
     assert env["OPENAN_DEBUG_ADMIN_PASSWORD"]["valueFrom"]["secretKeyRef"]["key"] == "admin-password"

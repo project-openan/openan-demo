@@ -33,3 +33,16 @@ def auth_headers(client, admin_password):
     resp = client.post("/api/v1/auth/login", json={"username": "admin", "password": admin_password})
     assert resp.status_code == 200, resp.text
     return {"Authorization": f"Bearer {resp.json()['token']}"}
+
+
+@pytest.fixture()
+def user_headers(client, auth_headers):
+    resp = client.post(
+        "/api/v1/users",
+        json={"username": "plain-user", "password": "plain-pass-01", "role": "user"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 201, resp.text
+    login = client.post("/api/v1/auth/login", json={"username": "plain-user", "password": "plain-pass-01"})
+    assert login.status_code == 200, login.text
+    return {"Authorization": f"Bearer {login.json()['token']}"}

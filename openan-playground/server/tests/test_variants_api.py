@@ -159,3 +159,23 @@ def test_import_requires_auth(client):
         json={"templateUri": SUBSCRIBE_INCIDENT_URI, "variants": [{"n": 1}]},
     )
     assert resp.status_code == 401
+
+
+def test_variant_mutations_require_admin(client, admin_token, user_token):
+    admin_headers = auth_header(admin_token)
+    client.post(
+        "/api/v1/variants/import",
+        json={"templateUri": SUBSCRIBE_INCIDENT_URI, "variants": [{"n": 1}]},
+        headers=admin_headers,
+    )
+    variant_id = client.get("/api/v1/variants", headers=admin_headers).json()[0]["id"]
+    user_headers = auth_header(user_token)
+    assert client.get("/api/v1/variants", headers=user_headers).status_code == 200
+    resp = client.post(
+        "/api/v1/variants/import",
+        json={"templateUri": SUBSCRIBE_INCIDENT_URI, "variants": [{"n": 2}]},
+        headers=user_headers,
+    )
+    assert resp.status_code == 403
+    resp = client.patch(f"/api/v1/variants/{variant_id}", json={"enabled": False}, headers=user_headers)
+    assert resp.status_code == 403

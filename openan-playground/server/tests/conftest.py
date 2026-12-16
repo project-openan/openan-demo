@@ -33,6 +33,7 @@ A2AT_LANGUAGE=zh-CN
 """
 
 SUBSCRIBE_INCIDENT_URI = "Notification-T/network-layer/subscribe-incident/v1"
+TEST_JWT_SECRET = "test-secret-0123456789abcdef0123456789"
 
 VARIANT_STUB = {
     "faultManagement.Incident": {
@@ -51,7 +52,7 @@ def settings(tmp_path):
     env_path.write_text(TEST_ENV, encoding="utf-8")
     return Settings(
         db_path=tmp_path / "test.db",
-        jwt_secret="test-secret",
+        jwt_secret=TEST_JWT_SECRET,
         admin_password="admin-pass-01",
         language="zh-CN",
         env_path=env_path,
@@ -74,6 +75,20 @@ def admin_token(client):
     resp = client.post("/api/v1/auth/login", json={"username": "admin", "password": "admin-pass-01"})
     assert resp.status_code == 200
     return resp.json()["token"]
+
+
+@pytest.fixture()
+def user_token(client, admin_token):
+    headers = auth_header(admin_token)
+    resp = client.post(
+        "/api/v1/users",
+        json={"username": "plain-user", "password": "plain-pass-01", "role": "user"},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    login = client.post("/api/v1/auth/login", json={"username": "plain-user", "password": "plain-pass-01"})
+    assert login.status_code == 200, login.text
+    return login.json()["token"]
 
 
 @pytest.fixture()

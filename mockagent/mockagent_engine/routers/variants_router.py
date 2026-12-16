@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..auth import get_current_user
+from ..auth import get_current_user, require_admin
 from ..deps import get_db
 from ..models import Agent, Seed, Variant
 from ..schemas import VariantImportRequest, VariantPatch
@@ -53,7 +53,7 @@ def import_variants(
     body: VariantImportRequest,
     request: Request,
     db: Session = Depends(get_db),
-    _: dict = Depends(get_current_user),
+    _: dict = Depends(require_admin),
 ):
     agent_id = body.agentId or request.app.state.runtime["agent_id"]
     agent = db.get(Agent, agent_id)
@@ -88,7 +88,7 @@ def import_variants(
 
 
 @router.patch("/{variant_id}")
-def patch_variant(variant_id: int, body: VariantPatch, db: Session = Depends(get_db), _: dict = Depends(get_current_user)):
+def patch_variant(variant_id: int, body: VariantPatch, db: Session = Depends(get_db), _: dict = Depends(require_admin)):
     variant = db.get(Variant, variant_id)
     if variant is None:
         raise HTTPException(status_code=404, detail="Variant not found")

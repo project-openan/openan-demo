@@ -34,7 +34,7 @@ from openan_debug.db import init_db, make_engine
 from openan_debug.llm_client import LlmConfig
 from openan_debug.models import Agent, RequestLog, ServiceSettings, User
 from openan_debug.protocol_flow import FlowResult
-from tests.conftest import TEST_ENV
+from tests.conftest import TEST_ENV, TEST_JWT_SECRET
 
 
 # --------------------------------------------------------------------------- #
@@ -926,7 +926,7 @@ def test_main_mounts_non_default_agent_at_startup(tmp_path):
     env_path.write_text(TEST_ENV, encoding="utf-8")
     settings = Settings(
         db_path=tmp_path / "mount.db",
-        jwt_secret="s",
+        jwt_secret=TEST_JWT_SECRET,
         admin_password="admin-pass-01",
         language="zh-CN",
         env_path=env_path,
@@ -962,7 +962,7 @@ def test_main_mount_agent_reorders_before_default_route(tmp_path):
     env_path.write_text(TEST_ENV, encoding="utf-8")
     settings = Settings(
         db_path=tmp_path / "ro.db",
-        jwt_secret="s",
+        jwt_secret=TEST_JWT_SECRET,
         admin_password="admin-pass-01",
         language="zh-CN",
         env_path=env_path,
@@ -1064,7 +1064,7 @@ def test_flow_env_falls_back_on_a2at_failure(monkeypatch, tmp_path):
     monkeypatch.setattr(flow_env, "A2ATServer", fake)
     settings = Settings(
         db_path=tmp_path / "x.db",
-        jwt_secret="s",
+        jwt_secret=TEST_JWT_SECRET,
         admin_password="p",
         language="zh-CN",
         env_path=env_path,

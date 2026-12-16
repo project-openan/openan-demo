@@ -20,7 +20,9 @@ COPY openan_debug /app/openan_debug
 COPY config /app/config
 
 # SQLite + 打桩实例工作目录（挂 PVC 时持久化 /app/data）
-RUN mkdir -p /app/data/mock_agents
+RUN useradd --system --uid 10001 --home-dir /app --shell /usr/sbin/nologin openan \
+    && mkdir -p /app/data/mock_agents \
+    && chown -R 10001:10001 /app
 VOLUME ["/app/data"]
 
 ENV OPENAN_DEBUG_HOST=0.0.0.0 \
@@ -28,5 +30,7 @@ ENV OPENAN_DEBUG_HOST=0.0.0.0 \
     OPENAN_DEBUG_DB_PATH=data/openan-debug.db
 
 EXPOSE 9000 9005 9006 9007 9008 9009 9010
+
+USER 10001:10001
 
 CMD ["uvicorn", "openan_debug.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "9000"]

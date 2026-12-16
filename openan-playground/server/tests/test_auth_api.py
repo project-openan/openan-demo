@@ -16,7 +16,7 @@
 #    under the License.
 
 from openan_debug.auth import create_token
-from tests.conftest import auth_header
+from tests.conftest import TEST_JWT_SECRET, auth_header
 
 
 def test_login_success_and_me(client):
@@ -36,6 +36,11 @@ def test_login_wrong_password(client):
 def test_api_requires_token(client):
     assert client.get("/api/v1/users").status_code == 401
     assert client.get("/api/v1/auth/me", headers={"Authorization": "Bearer bad"}).status_code == 401
+
+
+def test_token_signed_with_removed_default_secret_is_rejected(client):
+    token = create_token("admin", "admin", "dev-secret-change-me", 60)
+    assert client.get("/api/v1/auth/me", headers=auth_header(token)).status_code == 401
 
 
 def test_admin_creates_and_disables_user(client, admin_token):
@@ -63,7 +68,7 @@ def test_non_admin_forbidden(client, admin_token):
 
 
 def test_expired_token_rejected(client):
-    token = create_token("admin", "admin", "test-secret", -1)
+    token = create_token("admin", "admin", TEST_JWT_SECRET, -1)
     assert client.get("/api/v1/auth/me", headers=auth_header(token)).status_code == 401
 
 

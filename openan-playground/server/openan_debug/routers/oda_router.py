@@ -23,12 +23,14 @@
 """
 import json
 from pathlib import Path
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from ..auth import get_current_user
+from ..auth import require_admin
+from ..config import validate_jwt_secret
 
 router = APIRouter(prefix="/api/v1/console/oda", tags=["oda"])
 
@@ -73,8 +75,16 @@ def _save_config(cfg: OdaConfig) -> None:
     p.write_text(json.dumps(cfg.model_dump(), ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def _validate_api_server(api_server: str) -> None:
+    if not api_server:
+        return
+    parsed = urlparse(api_server)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise HTTPException(status_code=400, detail="apiServer must be a valid http(s) URL")
+
+
 @router.get("/config")
-def get_config(user: dict = Depends(get_current_user)):
+def get_config(user: dict = Depends(require_admin)):
     cfg = _load_config()
     data = cfg.model_dump()
     has_token = bool(data.pop("token"))
@@ -82,12 +92,20 @@ def get_config(user: dict = Depends(get_current_user)):
 
 
 @router.put("/config")
-def put_config(payload: OdaConfig, user: dict = Depends(get_current_user)):
+def put_config(payload: OdaConfig, user: dict = Depends(require_admin)):
     old = _load_config()
+    _validate_api_server(payload.apiServer)
     if payload.token in ("", None, "***"):
+        if old.token and payload.apiServer.rstrip("/") != old.apiServer.rstrip("/"):
+            raise HTTPException(status_code=400, detail="API Server changed; provide a new token")
         payload.token = old.token
     if payload.jwtSecret == "***":
         payload.jwtSecret = old.jwtSecret
+    elif payload.jwtSecret:
+        try:
+            validate_jwt_secret(payload.jwtSecret)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     if payload.adminPassword == "***":
         payload.adminPassword = old.adminPassword
     _save_config(payload)
@@ -166,7 +184,14 @@ def _manifests(cfg: OdaConfig) -> list[dict]:
     public_base = (cfg.publicUrl or f"http://{svc}:9000").rstrip("/")
     objs: list[dict] = []
 
-    secret_data = {"jwt-secret": cfg.jwtSecret or "dev-secret-change-me"}
+    jwt_secret = cfg.jwtSecret.strip()
+    if not jwt_secret:
+        raise HTTPException(status_code=400, detail="请先配置 jwtSecret")
+    try:
+        validate_jwt_secret(jwt_secret)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    secret_data = {"jwt-secret": jwt_secret}
     if cfg.adminPassword:
         secret_data["admin-password"] = cfg.adminPassword
     objs.append({
@@ -211,12 +236,24 @@ def _manifests(cfg: OdaConfig) -> list[dict]:
             "template": {
                 "metadata": {"labels": labels},
                 "spec": {
+                    "securityContext": {
+                        "runAsNonRoot": True,
+                        "runAsUser": 10001,
+                        "runAsGroup": 10001,
+                        "fsGroup": 10001,
+                        "seccompProfile": {"type": "RuntimeDefault"},
+                    },
+                    "automountServiceAccountToken": False,
                     "containers": [{
                         "name": "mockagent",
                         "image": cfg.image,
                         "imagePullPolicy": "IfNotPresent",
                         "ports": container_ports,
                         "env": env,
+                        "securityContext": {
+                            "allowPrivilegeEscalation": False,
+                            "capabilities": {"drop": ["ALL"]},
+                        },
                         "readinessProbe": {"httpGet": {"path": "/readyz", "port": "http"}, "initialDelaySeconds": 5, "periodSeconds": 10},
                         "livenessProbe": {"httpGet": {"path": "/healthz", "port": "http"}, "initialDelaySeconds": 10, "periodSeconds": 20},
                         "volumeMounts": [{"name": "data", "mountPath": "/app/data"}],
@@ -291,7 +328,7 @@ def _manifests(cfg: OdaConfig) -> list[dict]:
 
 # ---------- API ----------
 @router.get("/agents")
-def list_agents(user: dict = Depends(get_current_user)):
+def list_agents(user: dict = Depends(require_admin)):
     """可供选择的打桩实例清单（部署选择用）。"""
     from .mock_instances_router import _load_define, resolve_define_path
 
@@ -306,7 +343,7 @@ def list_agents(user: dict = Depends(get_current_user)):
 
 
 @router.post("/test-connection")
-def test_connection(user: dict = Depends(get_current_user)):
+def test_connection(user: dict = Depends(require_admin)):
     cfg = _load_config()
     with _client(cfg) as client:
         out: dict = {}
@@ -325,7 +362,7 @@ def test_connection(user: dict = Depends(get_current_user)):
 
 
 @router.post("/deploy")
-def deploy(user: dict = Depends(get_current_user)):
+def deploy(user: dict = Depends(require_admin)):
     cfg = _load_config()
     _require("image", cfg)
     results = []
@@ -348,7 +385,7 @@ def _plural(kind: str) -> str:
 
 
 @router.get("/status")
-def status(user: dict = Depends(get_current_user)):
+def status(user: dict = Depends(require_admin)):
     cfg = _load_config()
     _require("apiServer", cfg)
     release = cfg.release or "openan-mockagent"
@@ -384,7 +421,7 @@ def status(user: dict = Depends(get_current_user)):
 
 
 @router.post("/undeploy")
-def undeploy(user: dict = Depends(get_current_user)):
+def undeploy(user: dict = Depends(require_admin)):
     cfg = _load_config()
     _require("apiServer", cfg)
     release = cfg.release or "openan-mockagent"

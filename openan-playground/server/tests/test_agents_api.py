@@ -27,7 +27,7 @@ from openan_debug.config import Settings
 from openan_debug.main import create_app
 from openan_debug.models import RequestLog
 from openan_debug.routers import console_router
-from tests.conftest import TEST_ENV, SUBSCRIBE_INCIDENT_URI, auth_header
+from tests.conftest import TEST_ENV, SUBSCRIBE_INCIDENT_URI, TEST_JWT_SECRET, auth_header
 
 
 def _request_body():
@@ -247,7 +247,7 @@ def test_migration_adds_layer_columns(tmp_path):
     env_path.write_text(TEST_ENV, encoding="utf-8")
     settings = Settings(
         db_path=tmp_path / "migration.db",
-        jwt_secret="test-secret",
+        jwt_secret=TEST_JWT_SECRET,
         admin_password="admin-pass-01",
         language="zh-CN",
         env_path=env_path,
@@ -357,7 +357,7 @@ def test_patch_enable_remounts_disabled_agent(tmp_path):
     env_path.write_text(TEST_ENV, encoding="utf-8")
     settings = Settings(
         db_path=tmp_path / "remount.db",
-        jwt_secret="test-secret",
+        jwt_secret=TEST_JWT_SECRET,
         admin_password="admin-pass-01",
         language="zh-CN",
         env_path=env_path,

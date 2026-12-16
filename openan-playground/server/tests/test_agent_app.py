@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from openan_debug.config import Settings
 from openan_debug.models import RequestLog
-from tests.conftest import TEST_ENV, auth_header
+from tests.conftest import TEST_ENV, TEST_JWT_SECRET, auth_header
 
 
 @pytest.fixture()
@@ -42,7 +42,7 @@ def settings(tmp_path):
     env_path.write_text(TEST_ENV, encoding="utf-8")
     return Settings(
         db_path=tmp_path / "test.db",
-        jwt_secret="test-secret",
+        jwt_secret=TEST_JWT_SECRET,
         admin_password="admin-pass-01",
         language="zh-CN",
         env_path=env_path,
